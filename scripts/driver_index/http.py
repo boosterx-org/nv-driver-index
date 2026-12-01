@@ -34,6 +34,7 @@ def require(condition, message):
 def request(url, method="GET", timeout=DEFAULT_TIMEOUT_SECONDS):
     parsed = urllib.parse.urlsplit(url)
     require(parsed.scheme == "https" and parsed.netloc in HOSTS, "Untrusted HTTP origin")
+    failure: OSError | None = None
     for attempt in range(REQUEST_ATTEMPTS):
         try:
             req = urllib.request.Request(url, method=method, headers={"User-Agent": USER_AGENT})
