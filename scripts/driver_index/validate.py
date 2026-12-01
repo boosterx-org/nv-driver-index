@@ -1,7 +1,7 @@
 """Offline validation of generated artifacts and publication regression guards."""
 
 from .http import require
-from .nvidia import CATALOG, PRODUCT_METADATA_ENDPOINT, iso_date
+from .nvidia import CATALOG, PRODUCT_METADATA_ENDPOINT, iso_date, normalize_details_url
 from .packages import MIN_PACKAGE_BYTES, parse_url
 from .storage import CHANNELS, PLATFORMS, SCHEMA_VERSION, digest, encode, read
 
@@ -41,7 +41,8 @@ def validate_catalog(catalog):
         source = row.get("metadata_source", "")
         require(source.startswith(CATALOG + "?func=DriverManualLookup&"), f"Untrusted metadata source: {key}")
         require(str(row.get("nvidia_download_id", "")).isdecimal(), f"Missing NVIDIA download ID: {key}")
-        require(row.get("details_url") == f"https://www.nvidia.com/en-us/drivers/details/{row['nvidia_download_id']}/", f"Details ID mismatch: {key}")
+        details_url = normalize_details_url(row.get("details_url"), row["nvidia_download_id"])
+        require(details_url is not None and row.get("details_url") == details_url, f"Details ID mismatch: {key}")
         require(row.get("availability") == {"method": "HEAD", "status": 200}, f"Missing HEAD verification: {key}")
         require(type(row.get("download_bytes")) is int and row["download_bytes"] > MIN_PACKAGE_BYTES, f"Invalid download size: {key}")
     by_key = {row["key"]: row for row in rows}

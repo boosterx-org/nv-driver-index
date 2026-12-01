@@ -4,7 +4,7 @@ import concurrent.futures
 import datetime as dt
 
 from .http import require
-from .nvidia import CATALOG_RESULT_LIMIT, discover, iso_date, lookup, supported_products
+from .nvidia import CATALOG_RESULT_LIMIT, discover, iso_date, lookup, normalize_details_url, supported_products
 from .packages import parse_url, probe, reduced
 from .storage import digest, encode, write_catalogs
 from .validate import validate_directory
@@ -27,8 +27,10 @@ def collect_entry(info, source, support_sets):
     date = iso_date(info.get("ReleaseDateTime"))
     download_id = info.get("ID", "")
     require(str(download_id).isdecimal(), f"Missing release ID: {row['key']}")
+    details_url = normalize_details_url(info.get("DetailsURL"), download_id)
+    require(details_url is not None, f"Details ID mismatch: {row['key']}")
     return {**row, "release_date": date, "release_date_raw": info.get("ReleaseDateTime", ""),
-            "nvidia_download_id": str(download_id), "details_url": info.get("DetailsURL", ""),
+            "nvidia_download_id": str(download_id), "details_url": details_url,
             "metadata_source": source, "support_set": support_id}
 
 

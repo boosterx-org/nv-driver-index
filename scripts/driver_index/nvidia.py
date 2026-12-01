@@ -26,6 +26,21 @@ MONTH_NUMBERS = dict(zip(
 ))
 
 
+def normalize_details_url(value, download_id):
+    if not isinstance(value, str) or not str(download_id).isascii() or not str(download_id).isdecimal():
+        return None
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.netloc != "www.nvidia.com" or parsed.query or parsed.fragment:
+        return None
+    modern_path = f"/en-us/drivers/details/{download_id}/"
+    legacy_path = f"/Download/driverResults.aspx/{download_id}/en-us"
+    if parsed.scheme == "https" and parsed.path == modern_path:
+        return value
+    if parsed.scheme in {"http", "https"} and parsed.path in {legacy_path, legacy_path + "/"}:
+        return urllib.parse.urlunsplit(parsed._replace(scheme="https"))
+    return None
+
+
 def iso_date(value):
     if not isinstance(value, str):
         return None
