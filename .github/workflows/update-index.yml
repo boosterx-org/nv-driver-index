@@ -1,0 +1,110 @@
+name: Update driver index
+
+on:
+  schedule:
+    # Every 6 hours
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+env:
+  RUNNER: &runner ubuntu-24.04
+  # Official GitHub Actions bot identity for github.com:
+  # https://github.com/actions/checkout#push-a-commit-using-the-built-in-token
+  GIT_AUTHOR_NAME: github-actions[bot]
+  GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+
+permissions:
+  contents: read
+
+concurrency:
+  group: driver-index-update
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Collect and validate NVIDIA metadata
+    runs-on: *runner
+    timeout-minutes: 45
+    steps:
+      - name: Check out trusted default branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Verify Python runtime
+        run: python3 -c 'import sys; assert sys.version_info >= (3, 12)'
+
+      - name: Build candidate from NVIDIA
+        id: build
+        run: python3 scripts/build_index.py build output/data --previous data
+
+      - name: Independently validate generated files
+        run: python3 scripts/build_index.py validate output/data --previous data
+
+      - name: Write run summary
+        if: always()
+        run: |
+          if [ -f output/summary.md ]; then
+            cat output/summary.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Index generation failed before a report was produced. Published data was not changed.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Retain candidate and diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: driver-index-candidate
+          path: output/
+          if-no-files-found: warn
+          retention-days: 14
+
+  publish:
+    name: Publish changed index files
+    needs: build
+    runs-on: *runner
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out current default branch
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Download candidate from this run only
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: driver-index-candidate
+          path: candidate
+
+      - name: Revalidate against current published data
+        run: python3 scripts/build_index.py validate candidate/data --previous data
+
+      - name: Copy only generated data
+        run: |
+          mkdir -p data
+          cp -R candidate/data/. data/
+
+      - name: Commit and push only when data changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          git add -- data/
+          if git diff --cached --quiet; then
+            echo 'NVIDIA index is unchanged; nothing to publish.' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "$GIT_AUTHOR_NAME"
+          git config user.email "$GIT_AUTHOR_EMAIL"
+          git commit -m 'chore: update verified NVIDIA driver index'
+          gh auth setup-git --hostname github.com
+          git push origin "HEAD:$DEFAULT_BRANCH"
+          echo 'Published changed index files to the default branch.' >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,41 @@
+name: Check index tooling
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  RUNNER: &runner ubuntu-24.04
+
+permissions:
+  contents: read
+
+concurrency:
+  group: index-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: *runner
+    timeout-minutes: 5
+    steps:
+      - name: Check out code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Check Python syntax
+        run: python3 -m compileall -q scripts
+
+      - name: Check CLI imports and arguments
+        run: python3 scripts/build_index.py --help
+
+      - name: Validate published index if present
+        shell: bash
+        run: |
+          if [ -d data ]; then
+            python3 scripts/build_index.py validate data
+          else
+            echo 'Bootstrap: no index has been published yet.'
+          fi
