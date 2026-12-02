@@ -1,4 +1,4 @@
-name: Check index tooling
+name: Check catalog tooling
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: index-check-${{ github.workflow }}-${{ github.ref }}
+  group: catalog-check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -29,13 +29,13 @@ jobs:
         run: python3 -m compileall -q scripts
 
       - name: Check CLI imports and arguments
-        run: python3 scripts/build_index.py --help
+        run: python3 scripts/build_catalog.py --help
 
-      - name: Validate published index if present
+      - name: Validate published catalog if present
         shell: bash
         run: |
           if [ -d data ]; then
-            python3 scripts/build_index.py validate data
+            python3 scripts/build_catalog.py validate data
           else
-            echo 'Bootstrap: no index has been published yet.'
+            echo 'No published catalog found; data validation skipped.'
           fi

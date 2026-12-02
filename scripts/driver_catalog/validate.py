@@ -1,23 +1,45 @@
 """Offline validation of generated artifacts and publication regression guards."""
 
 from .http import require
-from .nvidia import CATALOG, PRODUCT_METADATA_ENDPOINT, iso_date, normalize_details_url
+from .nvidia import CATALOG, PRODUCT_METADATA_ENDPOINT, WINDOWS_OS_IDS, iso_date, normalize_details_url
 from .packages import MIN_PACKAGE_BYTES, parse_url
-from .storage import CHANNELS, PLATFORMS, SCHEMA_VERSION, digest, encode, read
+from .storage import (
+    ALL_CATALOG_FILENAME, CATALOG_FILES, MANIFEST_FILENAME, PRODUCTS_FILENAME,
+    SCHEMA_VERSION, SHARD_FILENAMES, digest, encode, read,
+)
 
 MAX_CATALOG_RECORDS = 10_000
+MAX_PRODUCT_RECORDS = 100_000
+MAX_PRODUCT_LABEL_CHARS = 4096
 REDUCED_SHARED_FIELDS = (
     "support_set", "release_date", "release_date_raw", "version", "channel", "platform",
     "metadata_source", "nvidia_download_id", "details_url",
 )
-CATALOG_FILES = {"index-all.json"} | {
-    f"index-{platform}-{channel}.json"
-    for platform in PLATFORMS for channel in CHANNELS
-}
+
+
+def validate_schema(document):
+    require(isinstance(document, dict)
+            and type(document.get("schema_version")) is int
+            and document["schema_version"] == SCHEMA_VERSION,
+            "Unsupported schema_version")
+
+
+def validate_products(products):
+    require(isinstance(products, dict) and 0 < len(products) <= MAX_PRODUCT_RECORDS,
+            "Invalid product catalog")
+    for key, product in products.items():
+        require(isinstance(product, dict), "Invalid product record")
+        require(all(type(product.get(field)) is int and product[field] > 0
+                    for field in ("product_id", "series_id", "os_id")), "Invalid product identifier")
+        require(product["os_id"] in WINDOWS_OS_IDS, "Unsupported product operating system")
+        require(key == f"{product['product_id']}-{product['os_id']}", "Product key mismatch")
+        label = product.get("label")
+        require(isinstance(label, str) and label.strip() and len(label) <= MAX_PRODUCT_LABEL_CHARS,
+                "Invalid product label")
 
 
 def validate_catalog(catalog):
-    require(catalog.get("schema_version") == SCHEMA_VERSION, "Unknown catalog schema")
+    validate_schema(catalog)
     rows, support_sets = catalog.get("packages"), catalog.get("support_sets")
     require(isinstance(rows, list) and isinstance(support_sets, dict), "Invalid catalog structure")
     require(len(rows) <= MAX_CATALOG_RECORDS and len(support_sets) <= MAX_CATALOG_RECORDS, "Catalog record limit exceeded")
@@ -55,9 +77,10 @@ def validate_catalog(catalog):
 
 
 def validate_directory(directory, previous=None):
-    manifest = read(directory / "manifest.json")
-    require(manifest.get("schema_version") == SCHEMA_VERSION and manifest.get("source_kind") == "nvidia-official", "Invalid manifest schema/source")
-    require(set(manifest.get("files", {})) == CATALOG_FILES | {"products.json"}, "Unexpected manifest files")
+    manifest = read(directory / MANIFEST_FILENAME)
+    validate_schema(manifest)
+    require(manifest.get("source_kind") == "nvidia-official", "Invalid manifest source")
+    require(set(manifest.get("files", {})) == CATALOG_FILES | {PRODUCTS_FILENAME}, "Unexpected manifest files")
     catalogs = {}
     for name, record in manifest["files"].items():
         path = directory / name
@@ -68,24 +91,25 @@ def validate_directory(directory, previous=None):
             validate_catalog(value)
             catalogs[name] = value
         else:
+            validate_schema(value)
             require(value.get("source_url", "").startswith(PRODUCT_METADATA_ENDPOINT), "Untrusted products source")
-            require(isinstance(value.get("products"), dict) and value["products"], "Missing product catalog")
-    combined = catalogs["index-all.json"]
+            validate_products(value.get("products"))
+    combined = catalogs[ALL_CATALOG_FILENAME]
     rows = {row["key"]: row for row in combined["packages"]}
-    require(rows and manifest.get("package_records") == len(rows), "Empty index or incorrect count")
-    require(combined.get("products") == read(directory / "products.json")["products"], "Combined products differ")
+    require(rows and manifest.get("package_records") == len(rows), "Empty catalog or incorrect package count")
+    require(combined.get("products") == read(directory / PRODUCTS_FILENAME)["products"], "Combined products differ")
     shard_keys = set()
     for name, shard in catalogs.items():
-        if name == "index-all.json":
+        if name == ALL_CATALOG_FILENAME:
             continue
         for row in shard["packages"]:
             require(row == rows.get(row["key"]), f"Shard differs from all: {name}")
-            require(name == f"index-{row['platform']}-{row['channel']}.json", f"Incorrect shard: {name}")
+            require(name == SHARD_FILENAMES[(row['platform'], row['channel'])], f"Incorrect shard: {name}")
             require(shard["support_sets"][row["support_set"]] == combined["support_sets"][row["support_set"]], "Shard support mismatch")
             require(row["key"] not in shard_keys, "Package appears in multiple shards")
             shard_keys.add(row["key"])
-    require(shard_keys == set(rows), "Shards do not cover the combined index")
-    if previous and (previous / "manifest.json").exists():
+    require(shard_keys == set(rows), "Shards do not cover the combined catalog")
+    if previous and (previous / MANIFEST_FILENAME).exists():
         old = validate_directory(previous)
         for row in old["packages"]:
             require(row["key"] in rows, f"Published package disappeared: {row['key']}")

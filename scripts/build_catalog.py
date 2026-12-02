@@ -1,10 +1,10 @@
-"""Entry point for the NVIDIA-only index builder (Python standard library)."""
+"""Build and validate the NVIDIA driver catalog using the Python standard library."""
 
 import argparse
 from pathlib import Path
 
-from driver_index.build import build
-from driver_index.validate import validate_directory
+from driver_catalog.build import build
+from driver_catalog.validate import validate_directory
 
 
 def main():

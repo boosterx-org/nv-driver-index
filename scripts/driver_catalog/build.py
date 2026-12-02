@@ -6,11 +6,14 @@ import datetime as dt
 from .http import require
 from .nvidia import CATALOG_RESULT_LIMIT, discover, iso_date, lookup, normalize_details_url, supported_products
 from .packages import parse_url, probe, reduced
-from .storage import digest, encode, write_catalogs
-from .validate import validate_directory
+from .storage import MANIFEST_FILENAME, digest, encode, write_catalogs
+from .validate import validate_directory, validate_products
 
 CATALOG_WORKERS = 4
 PACKAGE_WORKERS = 6
+CATALOG_TITLE = "NVIDIA Driver Catalog"
+REPORT_FILENAME = "report.json"
+SUMMARY_FILENAME = "summary.md"
 RELEASE_METADATA_FIELDS = (
     "release_date", "release_date_raw", "metadata_source", "nvidia_download_id", "details_url",
 )
@@ -42,24 +45,25 @@ def build(output, previous=None):
         _build(output, previous, report)
         report["validated"] = True
     finally:
-        (output.parent / "report.json").write_bytes(encode(report))
-        lines = ["# NVIDIA driver index", "", f"Validation: {'passed' if report['validated'] else 'failed'}",
+        (output.parent / REPORT_FILENAME).write_bytes(encode(report))
+        lines = [f"# {CATALOG_TITLE}", "", f"Validation: {'passed' if report['validated'] else 'failed'}",
                  f"Packages: {report.get('package_records', 0)}", f"Reduced (-g): {report.get('reduced_packages', 0)}",
                  f"Failed catalog queries: {len(report['catalog_failures'])}",
                  f"Unconfirmed packages: {len(report['unconfirmed_packages'])}", "",
                  "Scope: GeForce, Windows 10/11 x64, DCH. No PCI/SUBSYS support is inferred.",
                  f"Queries use one representative per NVIDIA product series/OS, at most {CATALOG_RESULT_LIMIT} releases each.",
                  "This is not a guarantee of complete NVIDIA historical coverage."]
-        (output.parent / "summary.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        (output.parent / SUMMARY_FILENAME).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _build(output, previous, report):
     rows, support_sets = {}, {}
-    if previous and (previous / "manifest.json").exists():
+    if previous and (previous / MANIFEST_FILENAME).exists():
         old = validate_directory(previous)
         rows = {row["key"]: row for row in old["packages"]}
         support_sets.update(old["support_sets"])
     discovery_url, products, jobs = discover()
+    validate_products(products)
     report["catalog_queries"] = len(jobs)
     candidates = {}
     successful = 0
